@@ -46,6 +46,7 @@ def simulate(r, mode, seed, fly, pred):
     choices = []
     bits = []
     reason = "timeout"
+    waits = 0
     steady = 0
     elapsed = 24.0
     peak = 0.0
@@ -60,6 +61,13 @@ def simulate(r, mode, seed, fly, pred):
         t0 = time.perf_counter_ns()
         if image is not None:
             nav.sense(y, image, k)
+        if nav.paused:
+            waits += 1
+            if active and cmd != 0:
+                active = False
+                last = cmd
+                duration = age / 10.0
+                hold = y[[0, 1, 2, 8]].copy()
         if not active:
             target, phase = nav.next(y)
         v, mask = inputs(y, target, phase, k, last, duration, 0)
@@ -68,6 +76,15 @@ def simulate(r, mode, seed, fly, pred):
             feat = fly.observe(phase, v)
         if not active:
             all_g = anchors(y, list(range(9)), hold)
+            # Shorten only the final approach. Preserve each action direction.
+            if nav.target is not None and np.linalg.norm(y[:2] - nav.target) < 0.32:
+                for j in (1, 2, 3, 4):
+                    axis = (all_g[j, :2] - y[:2]) / 0.2
+                    length = (nav.target - y[:2]) @ axis
+                    if 0 < length < 0.2:
+                        all_g[j, :2] = y[:2] + axis * max(0.04, length)
+            if nav.paused:
+                mask[1:] = False
             mask &= nav.allowed(y[:2], all_g)
             mask[0] = True
             ranking = None

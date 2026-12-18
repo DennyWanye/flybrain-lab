@@ -74,6 +74,9 @@ class Navigator:
         self.target = target
         self.scans = deque(maxlen=16)
         self.stage = 0
+        self.track = deque(maxlen=4)
+        self.wait_until = -1
+        self.paused = False
         self.discovery = None
         self.points = np.zeros((0, 2))
 
@@ -84,6 +87,39 @@ class Navigator:
         pts = y[:2] + distance[ok, None] * np.column_stack(
             [np.cos(angles), np.sin(angles)]
         )
+        # Fit apparent lateral movement to a compact cluster seen in successive
+        # strips. No simulator object ID, trajectory, or motion label is used.
+        near = pts[
+            (pts[:, 0] > y[0] + 0.1)
+            & (pts[:, 0] < y[0] + 1.0)
+            & (abs(pts[:, 1] - y[1]) < 0.85)
+        ]
+        if len(near) >= 4:
+            near = near[near[:, 0] < near[:, 0].min() + 0.19]
+            if len(near) >= 4 and np.ptp(near[:, 1]) < 0.28:
+                self.track.append((k, near[:, 0].mean(), np.median(near[:, 1])))
+                old = self.track[0]
+                _, cx, cy = self.track[-1]
+                lateral = cy - y[1]
+                dt = (k - old[0]) * 0.1
+                if 0.39 <= dt <= 0.61 and abs(cx - old[1]) < 0.12:
+                    vel = (cy - old[2]) / dt
+                    crossing = (
+                        abs(vel) > 0.20
+                        and lateral * vel < 0
+                        and abs(lateral) < abs(vel) * 2.0 + 0.16
+                    )
+                    if crossing and cx - y[0] < 0.78 and cx - y[0] > 0.24:
+                        self.wait_until = max(
+                            self.wait_until, k + int(10 * (abs(lateral / vel) + 0.80))
+                        )
+            else:
+                self.track.clear()
+        else:
+            self.track.clear()
+        self.paused = k < self.wait_until
+        if self.paused:
+            self.scans.clear()
         self.scans.append(pts)
         if marker is not None and self.target is None:
             c, s = cos(y[8]), sin(y[8])
