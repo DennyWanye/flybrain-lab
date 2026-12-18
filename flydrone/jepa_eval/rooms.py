@@ -38,6 +38,7 @@ def simulate(r, mode, seed, fly, pred):
     if mode in "ABCD":
         fly.reset(seed)
     active = False
+    age = cmd = 0
     last = None
     duration = 0.0
     hold = np.array([0.0, 0.0, 1.0, 0.0])
@@ -46,7 +47,6 @@ def simulate(r, mode, seed, fly, pred):
     choices = []
     bits = []
     reason = "timeout"
-    waits = 0
     steady = 0
     elapsed = 24.0
     peak = 0.0
@@ -61,13 +61,11 @@ def simulate(r, mode, seed, fly, pred):
         t0 = time.perf_counter_ns()
         if image is not None:
             nav.sense(y, image, k)
-        if nav.paused:
-            waits += 1
-            if active and cmd != 0:
-                active = False
-                last = cmd
-                duration = age / 10.0
-                hold = y[[0, 1, 2, 8]].copy()
+        if nav.paused and active and cmd != 0:
+            active = False
+            last = cmd
+            duration = age / 10.0
+            hold = y[[0, 1, 2, 8]].copy()
         if not active:
             target, phase = nav.next(y)
         v, mask = inputs(y, target, phase, k, last, duration, 0)
@@ -135,10 +133,10 @@ def simulate(r, mode, seed, fly, pred):
         clear = r.clearances(path, k)
         if nav.target is None:
             good[:] = False
+        # Keep complete integration blocks for replay. Report terminal quantities
+        # only through the exact 120 Hz stop sample.
         trace.append([k, *x[:3], x[8], *y[:2], cmd, float(min(clear))])
         err += float(np.linalg.norm(x[:2] - y[:2]))
-        peak = max(peak, float(speed.max()))
-        minimum = min(minimum, float(clear.min()))
         bits.append(int(np.packbits(good, bitorder="little").view("<u2")[0]))
         for j, ok in enumerate(good):
             frames += 1
@@ -152,9 +150,12 @@ def simulate(r, mode, seed, fly, pred):
             if reason != "timeout":
                 elapsed = frames / 120
                 break
+        peak = max(peak, float(speed[: j + 1].max()))
+        minimum = min(minimum, float(clear[: j + 1].min()))
         if reason != "timeout":
             break
     return {
+        "terminal_xyz": path[j, :3].tolist(),
         "mode": mode,
         "seed": seed,
         "result": reason,

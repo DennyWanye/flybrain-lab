@@ -126,6 +126,10 @@ def audit(r, row):
         and row["frames"] == last + 1
         and abs(row["seconds"] - (last + 1) / 120) < 1.0e-8
     )
+    if "terminal_xyz" in row:
+        np.testing.assert_allclose(row["terminal_xyz"], state[last, :3], atol=1e-7)
+        assert abs(row["clearance"] - clearance[: last + 1].min()) < 1e-7
+        assert abs(row["peak"] - speed[: last + 1].max()) < 1e-7
     return [
         reason,
         last + 1,
@@ -136,7 +140,7 @@ def audit(r, row):
 
 
 def verify(folder, i):
-    trial = folder in ("second", "extra-dev")
+    trial = folder in ("second", "extra-dev", "stop-check")
     r = unseen(i, trial) if "extra" in folder else generate(i, trial)
     d = json.loads((assets / "rooms" / folder / f"{i:03d}.json").read_text())
     assert (
@@ -155,7 +159,13 @@ def verify(folder, i):
 
 if __name__ == "__main__":
     folder = sys.argv[1]
-    total = {"second": 10, "paired": 300, "extra": 60, "extra-dev": 10}[folder]
+    total = {
+        "stop-check": 10,
+        "second": 10,
+        "paired": 300,
+        "extra": 60,
+        "extra-dev": 10,
+    }[folder]
     out = assets / "rooms" / ("verified-" + folder)
     out.mkdir(exist_ok=True)
     started = time.monotonic()
