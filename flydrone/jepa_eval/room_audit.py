@@ -34,8 +34,9 @@ def audit(r, row):
     blocks = []
     busy = False
     cmd = age = 0
+    withheld = set(row.get("hidden", []))
     for k, log in enumerate(row["trace"]):
-        if goal is None and k % 2 == 0:
+        if goal is None and k % 2 == 0 and k not in withheld:
             _, m = r.image(x, k)
             if m is not None:
                 ca, sa = np.cos(y[8]), np.sin(y[8])
@@ -70,6 +71,7 @@ def audit(r, row):
             and np.linalg.norm(y[3:6]) < 0.065
         )
         busy = age < 5 if cmd == 0 else (not reached and age < 15)
+        assert abs(wrap(x[8] - log[4])) < 1e-7
         assert np.max(np.abs(x[:3] - log[1:4])) < 1.0e-7, (
             r.key,
             row["mode"],

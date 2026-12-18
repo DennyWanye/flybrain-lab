@@ -55,18 +55,25 @@ def simulate(r, mode, seed, fly, pred, navigator=Navigator):
     frames = 0
     target = np.array([0.0, 0.0, 1.0, 0.0])
     phase = "navigation"
+    inspecting = hasattr(nav, "force")
     for k in range(TICKS):
         # Only a finite, noisy depth strip and an occasional observed marker.
         image = r.image(x, k) if k % 2 == 0 else None
         t0 = time.perf_counter_ns()
+        if inspecting:
+            nav.before(y, k, active)
         if image is not None:
-            nav.sense(y, image, k)
+            if inspecting:
+                nav.observe(y, image, k)
+            else:
+                nav.sense(y, image, k)
         if nav.paused and active and cmd != 0:
             active = False
             last = cmd
             duration = age / 10.0
             hold = y[[0, 1, 2, 8]].copy()
         if not active:
+            forced = nav.force(y, k) if inspecting else None
             target, phase = nav.next(y)
         v, mask = inputs(y, target, phase, k, last, duration, 0)
         v[16] = (24 - k * 0.1) / 60.0
@@ -89,6 +96,10 @@ def simulate(r, mode, seed, fly, pred, navigator=Navigator):
             if mode in "ABCD":
                 ranking, _ = fly.rank(feat, mask)
             ids = sorted(candidates("E" if mode == "G" else mode, mask, ranking, rng))
+            if forced is not None:
+                assert forced in (7, 8) and phase == "heading" and not nav.paused
+                ids = [forced]
+                mask[forced] = True
             assert all(mask[j] for j in ids)
             plans = rollout(y, all_g[ids])
             pick = (
