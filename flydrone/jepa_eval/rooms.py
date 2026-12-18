@@ -15,7 +15,7 @@ from .room_sensor import TICKS, Odometry, generate
 from .world import HOVER, anchors, execute, rollout, state18, wrap
 
 
-def simulate(r, mode, seed, fly, pred):
+def simulate(r, mode, seed, fly, pred, navigator=Navigator):
     rng = np.random.default_rng(r.key * 100 + seed)
     odom = Odometry()
     x = np.zeros(16)
@@ -34,7 +34,7 @@ def simulate(r, mode, seed, fly, pred):
         h.append(state18(y))
         past.append(m)
     # Map is initially blank. For search, no target coordinates are supplied.
-    nav = Navigator(None if r.kind == 4 else r.goal[:2].copy())
+    nav = navigator(None if r.kind == 4 else r.goal[:2].copy())
     if mode in "ABCD":
         fly.reset(seed)
     active = False
