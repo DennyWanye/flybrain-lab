@@ -131,6 +131,20 @@ def episode(case, mode, seed, fly, predictor):
     goal[:3] += x[:3] - start[:3]
     prev = x.copy()
     lag = int(kind == 3)
+    if lag:
+        # Motor states and attitude at t=-50 ms are steady in the hover warmup.
+        prev[:6] = h[-2][:6]
+        # The first nine sensor samples also carry position and velocity noise.
+        jitter = np.random.default_rng(key + 610000).normal(size=(9, 6)) * [
+            0.006,
+            0.006,
+            0.004,
+            0.015,
+            0.015,
+            0.01,
+        ]
+        for obs, eps in zip(h, jitter):
+            obs[:6] += eps
     queue = past[-1] if lag else None
     if mode in "ABCD":
         fly.reset(seed)
@@ -155,6 +169,7 @@ def episode(case, mode, seed, fly, predictor):
         y = (prev if lag else x).copy()
         y[:6] += noise[k]
         if lag:
+            h[-2] = state18(y)
             # Align a stale observation to now using only the last command and nominal mass.
             y = execute(y, np.array(past[-1:]))[-1]
         if abs(y[2] - goal[2]) > 0.095:
@@ -203,9 +218,11 @@ def episode(case, mode, seed, fly, predictor):
             break
         x = path[-1]
         prev = path[5]
-        h = (h + [state18(prev), state18(x)])[-10:]
+        # Only fill history slots when an observation has arrived.
+        h = h[2:] + [None if lag else state18(prev), None]
         past = (past + list(u[:2]))[-10:]
         age += 1
+        # The inner virtual flight controller provides an option-complete bit.
         reached = (
             np.linalg.norm(x[:3] - hold[:3]) < 0.021
             and abs(wrap(x[8] - hold[3])) < 0.045
