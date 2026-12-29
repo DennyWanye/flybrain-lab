@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.venv-ground-pose/
 venv/
 env/
 *.egg-info/
@@ -26,6 +27,7 @@ reports/vis/real-view-*/
 reports/vis/*.jsonl
 reports/vis/*.log
 logs/
+reports/ground-pose/
 reports/*tests*.txt
 reports/vis-baseline-tests.txt
 reports/pytest.txt

@@ -6,6 +6,7 @@
 - [Shadow V1 报告](reports/shadow_v1/FINAL_REPORT.md)：43 项针对性检查、三组完整神经图重复回放、断流/积压检查通过；输入为合成观测，真实硬件未验证。
 - [训练权重、完整记录与下载说明](docs/TRAINED_ARTIFACTS.md)：包括历史与失败版本；代码和摘要在 Git，完整数据在同版本 GitHub Release。
 - [Shadow 接口和运行命令](docs/shadow_v1.md)；[后续硬件验收清单](reports/shadow_v1/HARDWARE_ACCEPTANCE.md)。
+- [固定手掌实验的地面定位工具](tello_ground_pose/README.md)：Mac 摄像头采集、DGX 标记识别和摄像头标定；不发送飞行指令，掌心与机身几何标定仍待实测。
 
 C2Q 在冻结 MaleCNS 图上实际训练读出，每 seed 5632 个决策动作；C2W 权重逐张量不变迁移，新训练动作数为 0。三阶段读出不等于单一联合策略。模型成功只适用于已记录的模拟合同。
 

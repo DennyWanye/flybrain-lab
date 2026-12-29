@@ -41,7 +41,19 @@ class ReadOnlyCollector:
 
     def __init__(self, config: CollectorConfig | None = None):
         self.config = config or CollectorConfig()
-        self._closed = False
+        self._command_socket: socket.socket | None = None
+        self._last_command_at = 0.0
+
+    def close(self) -> None:
+        if self._command_socket is not None:
+            self._command_socket.close()
+            self._command_socket = None
+
+    def __enter__(self) -> ReadOnlyCollector:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
 
     def _peer_check(self, address: tuple[str, int]) -> None:
         if address[0] != self.config.allowed_peer:
@@ -50,28 +62,41 @@ class ReadOnlyCollector:
     def query(self, command: str, *, session_dir: Path | None = None,
               mission_pad_setup: bool = False) -> dict[str, Any]:
         command = validate_mission_pad_command(command) if mission_pad_setup else validate_command(command)
+        if self._command_socket is None:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                # TT replies must reach the same local endpoint throughout
+                # SDK mode. Keep port 8889 across queries and separate runs.
+                sock.bind(("0.0.0.0", self.config.command_port))
+                sock.settimeout(self.config.timeout_s)
+            except BaseException:
+                sock.close()
+                raise
+            self._command_socket = sock
+        sock = self._command_socket
+        delay = 0.25 - (time.monotonic() - self._last_command_at)
+        if delay > 0:
+            time.sleep(delay)
         sent_ns = time.time_ns()
         received_ns: int | None = None
         raw_response: bytes = b""
         error: str | None = None
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(self.config.timeout_s)
-            sock.sendto(command.encode("ascii"), (self.config.host, self.config.command_port))
-            try:
-                while True:
-                    payload, address = sock.recvfrom(4096)
-                    self._peer_check(address)
-                    raw_response = payload
-                    received_ns = time.time_ns()
-                    break
-            except socket.timeout:
-                error = "timeout"
+        sock.sendto(command.encode("ascii"), (self.config.host, self.config.command_port))
+        self._last_command_at = time.monotonic()
+        try:
+            payload, address = sock.recvfrom(4096)
+            self._peer_check(address)
+            raw_response = payload
+            received_ns = time.time_ns()
+        except socket.timeout:
+            error = "timeout"
         row = {
             "kind": "command_reply",
             "command": command,
             "sent_ns": sent_ns,
             "received_ns": received_ns,
             "peer": self.config.host,
+            "local_command_port": sock.getsockname()[1],
             "raw_response_hex": raw_response.hex(),
             "raw_response_ascii": raw_response.decode("ascii", errors="replace"),
             "error": error,
@@ -179,21 +204,24 @@ class ReadOnlyCollector:
         )
         state_thread.start()
         time.sleep(0.05)
-        if handshake:
-            replies.append(self.query("command", session_dir=session_dir))
-            # Let the device switch its command/state services before the
-            # read-only queries. This is not a retry and does not send motion.
-            time.sleep(0.25)
-        if enable_mission_pad:
-            replies.append(self.query("mon", session_dir=session_dir, mission_pad_setup=True))
-            replies.append(self.query("mdirection 0", session_dir=session_dir, mission_pad_setup=True))
-            manifest["policy"]["mission_pad_mode_enabled"] = True
-            (session_dir / "session.json").write_text(_json(manifest) + "\n", encoding="utf-8")
-        for command in commands:
-            if command == "command" and handshake:
-                continue
-            replies.append(self.query(command, session_dir=session_dir))
-        state_thread.join()
+        try:
+            if handshake:
+                replies.append(self.query("command", session_dir=session_dir))
+                # Let the device switch its command/state services before the
+                # read-only queries. This is not a retry and does not send motion.
+                time.sleep(0.25)
+            if enable_mission_pad:
+                replies.append(self.query("mon", session_dir=session_dir, mission_pad_setup=True))
+                replies.append(self.query("mdirection 0", session_dir=session_dir, mission_pad_setup=True))
+                manifest["policy"]["mission_pad_mode_enabled"] = True
+                (session_dir / "session.json").write_text(_json(manifest) + "\n", encoding="utf-8")
+            for command in commands:
+                if command == "command" and handshake:
+                    continue
+                replies.append(self.query(command, session_dir=session_dir))
+        finally:
+            self.close()
+            state_thread.join()
         if state_error:
             raise state_error[0]
         states = state_rows

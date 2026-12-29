@@ -2,8 +2,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from tello_ground_readonly.collector import state_to_shadow_sample
+from tello_ground_readonly.collector import ReadOnlyCollector, state_to_shadow_sample
 from tello_ground_readonly.protocol import (
     READ_ONLY_COMMANDS,
     parse_state_packet,
@@ -12,6 +13,35 @@ from tello_ground_readonly.protocol import (
 
 
 class GroundReadonlyTests(unittest.TestCase):
+    def test_sdk_and_queries_keep_reply_endpoint(self):
+        sock = Mock()
+        sock.getsockname.return_value = ("0.0.0.0", 8889)
+        sock.recvfrom.side_effect = [
+            (b"ok", ("192.168.10.1", 8889)),
+            (b"93\r\n", ("192.168.10.1", 8889)),
+        ]
+        with patch("tello_ground_readonly.collector.socket.socket", return_value=sock) as factory:
+            with ReadOnlyCollector() as collector:
+                self.assertEqual(collector.query("command")["raw_response_ascii"], "ok")
+                reply = collector.query("battery?")
+                self.assertEqual(reply["raw_response_ascii"].strip(), "93")
+                self.assertEqual(reply["local_command_port"], 8889)
+                factory.assert_called_once()
+                sock.bind.assert_called_once_with(("0.0.0.0", 8889))
+                sock.close.assert_not_called()
+            sock.close.assert_called_once()
+
+    def test_run_releases_command_port_on_rejected_peer(self):
+        sock = Mock()
+        sock.recvfrom.return_value = (b"ok", ("192.168.10.99", 8889))
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("tello_ground_readonly.collector.socket.socket", return_value=sock):
+                collector = ReadOnlyCollector()
+                with patch.object(collector, "_collect_state_thread"):
+                    with self.assertRaises(PermissionError):
+                        collector.run(session_dir=Path(directory) / "session")
+                sock.close.assert_called_once()
+
     def test_allowlist_and_flight_rejection(self):
         for command in READ_ONLY_COMMANDS:
             self.assertEqual(validate_command(command), command)

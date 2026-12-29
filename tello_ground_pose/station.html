@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FlyBrain 地面定位</title><style>
+:root{color-scheme:light;font-family:system-ui,sans-serif;color:#20323b;background:#f2f5f5}body{max-width:1060px;margin:auto;padding:28px}h1{font-size:28px;margin:8px 0}p{line-height:1.7}.badge{color:#146d58;font-size:14px;font-weight:650}.grid{display:grid;grid-template-columns:2fr 1fr;gap:20px}.panel{background:white;border:1px solid #dbe3e3;border-radius:14px;padding:20px;margin-top:18px}.view{position:relative;background:#15242c;border-radius:9px;min-height:220px;overflow:hidden}.view video{width:100%;display:block}.view canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}button,select,a.link{font:inherit;padding:10px 14px;border-radius:8px;border:1px solid #b9c8cd;background:white;color:#243b48}button{cursor:pointer}button.primary{background:#146d58;color:white;border-color:#146d58}button:disabled{opacity:.5;cursor:default}.controls{display:flex;gap:9px;flex-wrap:wrap;margin:15px 0}select{max-width:100%}.status{white-space:pre-line;line-height:1.8}#message{min-height:24px;color:#8d3e16}.small{font-size:13px;color:#546670}h2{font-size:18px}a{color:#146d58}ol{padding-left:23px;line-height:1.9}@media(max-width:740px){.grid{grid-template-columns:1fr}body{padding:15px}}
+</style></head><body>
+<div class="badge">地面测试 · 不发送飞行指令</div><h1>先看清无人机和手的位置</h1>
+<p>摄像头在 Mac 拍摄，标记识别与位置计算在 DGX 完成。无人机留在地面，手掌保持不动。</p>
+<div class="grid"><section class="panel"><h2>摄像头画面</h2>
+<div class="view"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas></div>
+<div class="controls"><button id="start" class="primary">打开摄像头</button><button id="stop" disabled>停止拍摄</button></div>
+<select id="camera" aria-label="选择摄像头"><option value="">默认摄像头</option></select>
+<p id="message" role="status">等待打开摄像头。</p>
+<p class="small">不采集麦克风。拍摄期间，图像与识别结果保存在 DGX，供地面测试核对。</p>
+</section><aside class="panel"><h2>识别状态</h2><div id="status" class="status">正在连接 DGX…</div>
+<h2>准备标记</h2><ol><li>打印 ID 10、ID 20 和标定板。</li><li>用尺子核对标记黑框边长与标定板格子尺寸。</li><li>ID 10 放在地面的无人机旁；ID 20 放在手腕附近。先检查识别，不做降落。</li></ol>
+<a class="link" href="/print" target="_blank" rel="noopener">打开打印页</a>
+<p class="small">机旁标记只能用于识别检查。以后测机身位置，需要固定安装并测量标记与机身中心的偏移。</p>
+</aside></div>
+<section class="panel"><h2>摄像头标定</h2><p>将标定板固定在平整硬板上。让整个板出现在画面中，改变距离、位置和倾斜角度，保存至少 10 个不同视角。摄像头位置固定，分辨率不变。</p>
+<div class="controls"><button id="sample" disabled>保存标定帧</button><button id="calibrate" disabled>计算摄像头标定</button></div>
+<p id="calibration">还没有保存标定帧。</p><p class="small">标定误差是图像像素误差，不能当作真实位置精度。当前只测量标记中心，还没有标定掌心或机身中心，也不具备飞行条件。</p>
+</section><script>
+const $=id=>document.getElementById(id);let stream=null,running=false,busy=false,generation=0,views=0;
+const capture=document.createElement('canvas');
+async function api(path,body){const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok||data.error)throw Error(data.error||'请求失败');return data;}
+async function cameras(){const devices=await navigator.mediaDevices.enumerateDevices();const selected=$('camera').value;$('camera').replaceChildren(new Option('默认摄像头',''));for(const d of devices.filter(x=>x.kind==='videoinput'))$('camera').add(new Option(d.label||'USB 摄像头',d.deviceId));$('camera').value=selected;}
+function report(row){const ids=row.markers.map(x=>x.id);const relative=row.relative_markers_camera_m;$('status').textContent=`无人机标记 10：${ids.includes(10)?'已识别':'未识别'}\n手腕标记 20：${ids.includes(20)?'已识别':'未识别'}\n位置：${relative?'标记间距离 '+(Math.hypot(...relative)*100).toFixed(1)+' cm':'等待有效标定与两个标记'}\nDGX 处理：${row.processing_ms.toFixed(1)} ms\n掌心位置：尚未标定\n飞行指令：0`;
+const c=$('overlay');c.width=row.image_size[0];c.height=row.image_size[1];const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.lineWidth=3;ctx.font='22px sans-serif';for(const m of row.markers){ctx.strokeStyle=m.id===10?'#61d9fd':'#f6cf66';ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();m.corners_px.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.stroke();ctx.fillText('ID '+m.id,m.corners_px[0][0],m.corners_px[0][1]-6);}}
+async function frame(kind='observe',token=generation){if(busy||!running||!$('video').videoWidth)return;busy=true;try{const video=$('video');capture.width=video.videoWidth;capture.height=video.videoHeight;capture.getContext('2d').drawImage(video,0,0);const jpeg=capture.toDataURL('image/jpeg',.8).split(',')[1];const started=performance.now();const row=await api('/frame',{jpeg,kind,capture_ms:started});if(!running||token!==generation)return;report(row);$('message').textContent='正在进行地面观察。往返耗时 '+(performance.now()-started).toFixed(0)+' ms。';if(kind==='calibration'){views=row.calibration_views;$('calibration').textContent=`已保存 ${views} 个不同视角。`+(row.calibration_frame_saved?'':' 未保存本帧：请显示完整标定板并改变视角。');$('calibrate').disabled=views<10;}}catch(e){if(token===generation){$('message').textContent='观察暂停：'+e.message;stop();}}finally{busy=false;}}
+async function loop(token){if(!running||token!==generation)return;await frame('observe',token);if(running&&token===generation)setTimeout(()=>loop(token),500);}
+function stop(){running=false;generation++;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('video').srcObject=null;$('start').disabled=false;$('stop').disabled=true;$('sample').disabled=true;const ctx=$('overlay').getContext('2d');ctx.clearRect(0,0,$('overlay').width,$('overlay').height);}
+$('start').onclick=async()=>{const token=++generation;$('start').disabled=true;$('stop').disabled=false;$('message').textContent='正在打开摄像头…';let opened=null;try{if(!navigator.mediaDevices?.getUserMedia)throw Error('当前浏览器没有摄像头接口');await api('/status');if(token!==generation)return;const device=$('camera').value;opened=await navigator.mediaDevices.getUserMedia({audio:false,video:{width:{ideal:1280,max:1920},height:{ideal:720,max:1080},...(device?{deviceId:{exact:device}}:{})}});if(token!==generation){opened.getTracks().forEach(t=>t.stop());return;}stream=opened;$('video').srcObject=stream;await $('video').play();if(token!==generation)return;await cameras();if(token!==generation)return;running=true;$('sample').disabled=false;loop(token);}catch(e){if(opened)opened.getTracks().forEach(t=>t.stop());if(token===generation){stop();$('message').textContent='无法开始拍摄：'+e.message;}}};
+$('stop').onclick=()=>{stop();$('message').textContent='拍摄已停止，摄像头已释放。';};
+$('sample').onclick=()=>frame('calibration');
+$('calibrate').onclick=async()=>{try{const c=await api('/calibrate',{});$('calibration').textContent=`已保存摄像头标定：${c.views} 个视角，图像误差 ${c.rmse_px.toFixed(2)} px。真实位置误差仍待测量。`;}catch(e){$('calibration').textContent=e.message;}};
+window.addEventListener('pagehide',stop);
+api('/status').then(s=>{views=s.calibration_views;$('calibrate').disabled=views<10;$('status').textContent=`DGX 已连接\n摄像头标定：${s.calibrated?'已有标定文件':'尚未完成'}\n标记黑框边长：${s.marker_edge_mm} mm\n飞行指令：0`;}).catch(e=>{$('status').textContent='DGX 未连接：'+e.message;});
+</script></body></html>
